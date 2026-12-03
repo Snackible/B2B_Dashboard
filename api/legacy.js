@@ -10,6 +10,18 @@ function quoteSheetName(name) {
   return `'${name.replace(/'/g, "''")}'`;
 }
 
+// The sheet stores dd/mm/yyyy (Indian format). `new Date(str)` assumes US
+// mm/dd/yyyy, so any day-of-month > 12 (e.g. "28/11/2026") comes back
+// Invalid Date and any day <= 12 gets its day/month silently swapped —
+// either way the 120-day cutoff below drops rows it shouldn't.
+function parseDmy(s) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(String(s || '').trim());
+  if (!m) return null;
+  const day = +m[1], month = +m[2], year = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+  const d = new Date(year, month - 1, day);
+  return isNaN(d) ? null : d;
+}
+
 async function fetchRange(spreadsheetId, sheetName) {
   const json = await sheetsFetch(
     `${spreadsheetId}/values/${encodeURIComponent(quoteSheetName(sheetName))}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`
@@ -27,8 +39,8 @@ async function fetchMasterLog() {
   cutoff.setDate(cutoff.getDate() - 120);
   return rows.slice(1).filter((r) => {
     if (!r[8]) return false;
-    const d = new Date(r[8]);
-    return !isNaN(d) && d >= cutoff;
+    const d = parseDmy(r[8]);
+    return d && d >= cutoff;
   }).map((r) => [r[0], r[3], r[4], r[6], r[8]]);
 }
 
