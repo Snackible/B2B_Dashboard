@@ -31,9 +31,38 @@ export async function listTabTitles(spreadsheetId) {
 
 // A1 notation requires single-quoting a sheet name that isn't a bare identifier
 // (spaces, punctuation, etc.), with any literal ' doubled.
-function quoteSheetName(name) {
+export function quoteSheetName(name) {
   if (/^[A-Za-z0-9_]+$/.test(name)) return name;
   return `'${name.replace(/'/g, "''")}'`;
+}
+
+// Large, fast-growing sheets (tens of thousands of rows, appended to live by
+// a script) sometimes return a truncated `values` array from a single
+// values.get call with no error — confirmed by retrying the identical
+// request and getting a longer result back. Fetch in capped row chunks and
+// retry each chunk, keeping the longest response, so the full sheet comes
+// back reliably instead of silently missing its most recently written rows.
+export async function fetchFullSheetRobust(spreadsheetId, sheetName, { chunkSize = 20000, attempts = 3 } = {}) {
+  const meta = await sheetsFetch(`${spreadsheetId}?fields=sheets.properties`);
+  const props = meta.sheets.find((s) => s.properties.title === sheetName)?.properties;
+  if (!props) return [];
+  const { rowCount, columnCount } = props.gridProperties;
+  const colLetter = (n) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  const quoted = quoteSheetName(sheetName);
+  let all = [];
+  for (let start = 1; start <= rowCount; start += chunkSize) {
+    const end = Math.min(start + chunkSize - 1, rowCount);
+    const range = `${quoted}!A${start}:${colLetter(columnCount)}${end}`;
+    let best = [];
+    for (let i = 0; i < attempts; i++) {
+      const json = await sheetsFetch(`${spreadsheetId}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`);
+      const rows = json.values || [];
+      if (rows.length > best.length) best = rows;
+      if (rows.length >= end - start + 1) break; // this chunk came back full; no point retrying
+    }
+    all = all.concat(best);
+  }
+  return all;
 }
 
 // tabs: { outputKey: actualSheetTabName }

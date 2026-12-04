@@ -1,4 +1,4 @@
-import { fetchTabs, listTabTitles, sheetsFetch } from './_googleSheetsAuth.js';
+import { fetchTabs, listTabTitles, sheetsFetch, fetchFullSheetRobust } from './_googleSheetsAuth.js';
 
 // The live Apps Script endpoint (doGet) just does getDataRange().getValues()
 // on the first sheet and returns it raw under key "Sample_sheet" — no
@@ -69,12 +69,15 @@ const SOURCES = {
   // "Database YE- April26" — a second mail-merge outreach database (Diwali +
   // Year-End campaigns), ~70 industry-named tabs each with their own
   // "Previous Merge - <date>" columns (parsed by parseNoor, same as "noor").
-  // Excludes admin/audit tabs (Master_Log alone is 80K+ rows and redundant —
-  // the per-tab merge columns already carry everything it logs) and "Copy
-  // of …" duplicates.
+  // Excludes admin/audit tabs and "Copy of …" duplicates from the regular
+  // per-tab fetch. Master_Log is fetched separately below (includeMasterLog)
+  // — it's a live per-event audit log covering every tab, and it's the only
+  // place a brand-new campaign's sends show up before that tab ever gets a
+  // finalized "Previous Merge - <date>" column (see parseNoor).
   ye: {
     id: '1DhFKoZMQt6tKJEmuUHkoGfR9H29outde4rOrXrr_ScA',
     dynamic: true,
+    includeMasterLog: true,
     exclude: [
       'Master_Log', 'Dashboard', 'Timeline', 'Suppression', 'Lead Submissions',
       'Sodexo Combined', 'Sheet105', 'Sheet106', 'Sheet45',
@@ -104,6 +107,10 @@ export default async function handler(req, res) {
           .map((t) => [t, t]))
       : cfg.tabs;
     const data = await fetchTabs(cfg.id, tabs);
+    // values.get on Master_Log has shown truncated responses for this sheet's
+    // size (see fetchFullSheetRobust) — fetched separately from the regular
+    // per-tab batchGet above so one huge flaky range can't affect the rest.
+    if (cfg.includeMasterLog) data.Master_Log = await fetchFullSheetRobust(cfg.id, 'Master_Log');
     res.status(200).json(data);
   } catch (e) {
     res.status(500).json({ error: e.message });

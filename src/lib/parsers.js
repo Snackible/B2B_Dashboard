@@ -179,7 +179,9 @@ const STATUS_LEVELS = { EMAIL_SENT: 0, EMAIL_OPENED: 1, EMAIL_CLICKED: 2, RESPON
 
 export function parseNoor(raw) {
   const agg = {};
+  const tabsWithMergeCol = new Set();
   Object.keys(raw).forEach((tab) => {
+    if (tab === 'Master_Log') return;
     const values = raw[tab] || [];
     if (!values.length) return;
     const mergeCols = [];
@@ -190,6 +192,7 @@ export function parseNoor(raw) {
       }
     });
     if (!mergeCols.length) return;
+    tabsWithMergeCol.add(tab);
     values.slice(1).forEach((row) => {
       if (!row) return;
       const company = row[3] != null ? String(row[3]).trim() : '';
@@ -209,6 +212,36 @@ export function parseNoor(raw) {
       });
     });
   });
+
+  // Master_Log (when present, e.g. the "ye" source): a live per-event audit
+  // log covering every tab in the workbook, with its own real per-row event
+  // date. A tab's column is only renamed "Previous Merge - <date>" once a
+  // *later* merge starts on it — until then its current/most-recent send
+  // sits under a plain "Merge status" header, which the loop above ignores
+  // entirely, and so is otherwise invisible until some future merge on that
+  // tab finalizes it. Master_Log doesn't care about that header rename, so
+  // it's what makes an in-flight or brand-new campaign's sends show up.
+  // Restricted to tabs with zero finalized "Previous Merge" columns, so a
+  // tab whose history we already counted above never gets double-counted
+  // here (its still-running merge keeps the old, accepted lag instead).
+  (raw.Master_Log || []).slice(1).forEach((row) => {
+    if (!row || !row[1]) return;
+    const tab = str(row[1]);
+    if (tabsWithMergeCol.has(tab)) return;
+    const status = row[5] != null ? String(row[5]).trim().toUpperCase() : '';
+    if (!status) return;
+    const date = parseDmyOrDate(row[8]);
+    if (!date) return;
+    const a = (agg[date] ||= emptyCounts({ date }));
+    if (status === 'BOUNCED') { a.bounce++; return; }
+    const lvl = STATUS_LEVELS[status];
+    if (lvl === undefined) return;
+    a.del++;
+    if (lvl >= 1) a.open++;
+    if (lvl >= 2) a.click++;
+    if (lvl >= 3) a.resp++;
+  });
+
   return Object.values(agg).sort(byDateAsc);
 }
 
