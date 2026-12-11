@@ -49,41 +49,6 @@ export function quoteSheetName(name) {
   return `'${name.replace(/'/g, "''")}'`;
 }
 
-// Large, fast-growing sheets (tens of thousands of rows, appended to live by
-// a script) get a truncated `values` array back from values.get with no
-// error once the response nears ~4MB — confirmed deterministic, not flaky:
-// the exact same range truncates at the exact same row every time, so
-// retrying an identical request never recovers the missing rows. Fetch in
-// capped row chunks, and for any chunk that comes back short, split it in
-// half and recurse until every piece comes back whole.
-export async function fetchFullSheetRobust(spreadsheetId, sheetName, { chunkSize = 8000 } = {}) {
-  const meta = await sheetsFetch(`${spreadsheetId}?fields=sheets.properties`);
-  const props = meta.sheets.find((s) => s.properties.title === sheetName)?.properties;
-  if (!props) return [];
-  const { rowCount, columnCount } = props.gridProperties;
-  const colLetter = (n) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
-  const quoted = quoteSheetName(sheetName);
-  const col = colLetter(columnCount);
-
-  async function fetchSpan(start, end) {
-    const range = `${quoted}!A${start}:${col}${end}`;
-    const json = await sheetsFetch(`${spreadsheetId}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`);
-    const rows = json.values || [];
-    const wanted = end - start + 1;
-    if (rows.length >= wanted || end === start) return rows;
-    const mid = start + Math.floor((end - start) / 2);
-    const [a, b] = await Promise.all([fetchSpan(start, mid), fetchSpan(mid + 1, end)]);
-    return a.concat(b);
-  }
-
-  let all = [];
-  for (let start = 1; start <= rowCount; start += chunkSize) {
-    const end = Math.min(start + chunkSize - 1, rowCount);
-    all = all.concat(await fetchSpan(start, end));
-  }
-  return all;
-}
-
 // tabs: { outputKey: actualSheetTabName }
 export async function fetchTabs(spreadsheetId, tabs) {
   const entries = Object.entries(tabs);

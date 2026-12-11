@@ -1,4 +1,4 @@
-import { fetchTabs, listTabTitles, sheetsFetch, fetchFullSheetRobust } from './_googleSheetsAuth.js';
+import { fetchTabs, listTabTitles, sheetsFetch } from './_googleSheetsAuth.js';
 
 // The live Apps Script endpoint (doGet) just does getDataRange().getValues()
 // on the first sheet and returns it raw under key "Sample_sheet" — no
@@ -33,7 +33,7 @@ async function fetchSamples(limit) {
 
 // Confirmed Drive spreadsheets behind the dashboard's Google Sheets API sources.
 const SOURCES = {
-  noor: { id: '1vCd7Qk8c3R79kMvNjdkjGFQFZMCbNHL-XGRgqxYp5gQ', dynamic: true },
+  noor: { mailMerge: true, id: '1vCd7Qk8c3R79kMvNjdkjGFQFZMCbNHL-XGRgqxYp5gQ', dynamic: true },
   diwali: {
     id: '1WzxK5J4zHxncBeIo7JXQkemKce3JcRQNAa6XlbBeSsY',
     tabs: {
@@ -69,17 +69,14 @@ const SOURCES = {
   // "Database YE- April26" — a second mail-merge outreach database (Diwali +
   // Year-End campaigns), ~70 industry-named tabs each with their own
   // "Previous Merge - <date>" columns (parsed by parseNoor, same as "noor").
-  // Excludes admin/audit tabs and "Copy of …" duplicates from the regular
-  // per-tab fetch. Master_Log is fetched separately below (includeMasterLog)
-  // — it's a live per-event audit log covering every tab, and it's the only
-  // place a brand-new campaign's sends show up before that tab ever gets a
-  // finalized "Previous Merge - <date>" column (see parseNoor).
-  ye: {
+  // Excludes admin/audit tabs and "Copy of …" duplicates. Master_Log is kept:
+  // it's the only place a brand-new campaign's sends show up before that tab
+  // gets a finalized "Previous Merge - <date>" column (see parseNoor).
+  ye: { mailMerge: true,
     id: '1DhFKoZMQt6tKJEmuUHkoGfR9H29outde4rOrXrr_ScA',
     dynamic: true,
-    includeMasterLog: true,
     exclude: [
-      'Master_Log', 'Dashboard', 'Timeline', 'Suppression', 'Lead Submissions',
+      'Dashboard', 'Timeline', 'Suppression', 'Lead Submissions',
       'Sodexo Combined', 'Sheet105', 'Sheet106', 'Sheet45',
       'Follow-up on: Diwali july financial services- september',
     ],
@@ -88,11 +85,33 @@ const SOURCES = {
   // Year campaign, just two tabs. No Master_Log here, so an in-flight tab
   // (still under a plain "Merge status" header) is handled by parseNoor's
   // own today-dated fallback instead of a separate audit log.
-  ny: {
+  ny: { mailMerge: true,
     id: '1aq4irAHHaoxncF6FIj4x2A6SAvWWsoz1ECgXzOU28kc',
     tabs: { Sheet1: 'Sheet1', Sheet2: 'Sheet2' },
   },
 };
+
+// Vercel caps a function response at 4.5MB and the YE workbook is over that
+// raw, so send only the cells parseNoor reads: company/email presence, the
+// merge status columns, and Master_Log's tab/status/date.
+function slimMailMerge(data) {
+  // parseNoor ignores log rows for tabs that already have a finalized column.
+  const finalized = new Set(Object.keys(data).filter((t) => (data[t][0] || []).some((h) => /previous merge/i.test(String(h)))));
+  return Object.fromEntries(Object.entries(data).map(([tab, rows]) => {
+    if (tab === 'Master_Log') {
+      return [tab, rows.filter((r) => r[5] && !finalized.has(String(r[1]).trim())).map((r) => ['', r[1], '', '', '', r[5], '', '', r[8]])];
+    }
+    const header = rows[0] || [];
+    const keep = header.map((h, i) => (/merge/i.test(String(h)) ? i : -1)).filter((i) => i >= 0);
+    if (!keep.length) return [tab, []];
+    const slim = rows.slice(1).map((r) => {
+      const out = ['', '', '', r[3] ? 1 : '', r[4] ? 1 : ''];
+      keep.forEach((i) => { out[i] = r[i] ?? ''; });
+      return Array.from(out, (v) => v ?? '');
+    }).filter((r) => keep.some((i) => r[i] !== ''));
+    return [tab, [Array.from(header, (h, i) => (keep.includes(i) ? h : '')), ...slim]];
+  }));
+}
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -115,11 +134,7 @@ export default async function handler(req, res) {
           .map((t) => [t, t]))
       : cfg.tabs;
     const data = await fetchTabs(cfg.id, tabs);
-    // values.get on Master_Log has shown truncated responses for this sheet's
-    // size (see fetchFullSheetRobust) — fetched separately from the regular
-    // per-tab batchGet above so one huge flaky range can't affect the rest.
-    if (cfg.includeMasterLog) data.Master_Log = await fetchFullSheetRobust(cfg.id, 'Master_Log');
-    res.status(200).json(data);
+    res.status(200).json(cfg.mailMerge ? slimMailMerge(data) : data);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
