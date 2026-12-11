@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { TooltipProvider } from './components/Tooltip';
 import { FlashProvider, useFlashState } from './components/Flash';
-import { Metric, MetricGrid, ThemeToggle } from './components/ui';
-import { useDashboardData } from './hooks/useDashboardData';
+import { Metric, MetricGrid, RefreshButton, ThemeToggle } from './components/ui';
+import { useDashboardData, BAR_SOURCES } from './hooks/useDashboardData';
 import { deriveView } from './lib/selectors';
 import { fmt, pct, pctDec, sumBy, todayStr } from './lib/util';
 import Overview from './tabs/Overview';
@@ -29,7 +29,9 @@ function rangeDates(key) {
 }
 
 export default function App() {
-  const { data, status, lastUpdated, ready, isLoading, sampleTier } = useDashboardData();
+  const {
+    data, status, lastUpdated, ready, isLoading, anyLoading, sampleTier, refreshSources, refreshSamples, refreshAll,
+  } = useDashboardData();
   const [flashMsg, flash] = useFlashState();
 
   const [theme, setTheme] = useState(() => {
@@ -86,6 +88,11 @@ export default function App() {
 
   const fi = (sales.length + ads.length) + ' records';
 
+  // "samples" has no entry in BAR_SOURCES — its own tier loop is restarted
+  // via refreshSamples() instead of refreshSources().
+  const tabLoading = (id) => (id === 'samples' ? sampleTier !== null : isLoading(id));
+  const refreshTab = (id) => { refreshSources(BAR_SOURCES[id] || []); if (id === 'samples') refreshSamples(); };
+
   return (
     <TooltipProvider>
       <FlashProvider value={flash}>
@@ -96,6 +103,7 @@ export default function App() {
               <div className={`dot${status.loading ? ' loading' : ''}`} />
               <span>{flashMsg ?? status.text}</span>
             </div>
+            <RefreshButton label="Refresh all" loading={anyLoading} onClick={refreshAll} />
             <ThemeToggle theme={theme} onToggle={toggleTheme} />
           </div>
         </div>
@@ -147,9 +155,14 @@ export default function App() {
           </div>
 
           {/* Every pane stays mounted (just hidden) so per-tab filters survive tab switches. */}
-          {tabs.map(([id]) => (
+          {tabs.map(([id, label]) => (
             <div key={id} id={`panel-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} aria-hidden={tab !== id}
-              className={`tp${tab === id ? ' on' : ''}`}>{panes[id]}</div>
+              className={`tp${tab === id ? ' on' : ''}`}>
+              <div className="tp-head">
+                <RefreshButton label={`Refresh ${label}`} loading={tabLoading(id)} onClick={() => refreshTab(id)} />
+              </div>
+              {panes[id]}
+            </div>
           ))}
         </div>
       </FlashProvider>

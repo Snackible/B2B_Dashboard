@@ -90,6 +90,22 @@ export const SubTabs = ({ tabs, value, onChange }) => (
   </div>
 );
 
+export const RefreshButton = ({ onClick, loading, label, title }) => (
+  <button
+    type="button"
+    className={`refresh-btn${loading ? ' spinning' : ''}`}
+    onClick={onClick}
+    disabled={loading}
+    aria-label={title || label || 'Refresh'}
+    title={title || label || 'Refresh'}
+  >
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+    </svg>
+    {label && <span>{label}</span>}
+  </button>
+);
+
 export const ThemeToggle = ({ theme, onToggle }) => (
   <button
     className="theme-toggle"
