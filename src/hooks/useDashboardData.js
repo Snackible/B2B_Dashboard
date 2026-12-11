@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  SHEET_URL, TOTAL_SALES_URL, LEGACY_URL, NOOR_URL, YE_URL, BD_URL, DIWALI_URL, SAMPLES_URL, SAMPLE_TIERS,
+  SHEET_URL, TOTAL_SALES_URL, LEGACY_URL, NOOR_URL, YE_URL, NY_URL, BD_URL, DIWALI_URL, SAMPLES_URL, SAMPLE_TIERS,
 } from '../config';
 import {
   parseSales, parseMasterLog, parseAds, parseInmails, parsePendingSales, parseCcbd, parseCcbdFestive,
@@ -9,18 +9,18 @@ import {
 
 const INITIAL = {
   sales: [], ads: [], inmails: [],
-  mlByDate: [], mlByInd: [], mlPrimary: [], mlFollowup: [], mlIndDate: [], noorByDate: [], yeByDate: [],
+  mlByDate: [], mlByInd: [], mlPrimary: [], mlFollowup: [], mlIndDate: [], noorByDate: [], yeByDate: [], nyByDate: [],
   ccbd: [], ccbdFestive: [], pendingSales: [], pendingSamples: [],
   bd: [], recurring: [], samples: [],
   diwali: { linkedin: [], coldCalls: [], targets: null, tabKeys: [], email: [] },
 };
 
 // Each source feeds one or more tabs; a tab's loading banner stays up until every source feeding it settles.
-const SOURCES = ['sheet', 'sales', 'legacy', 'noor', 'ye', 'bd', 'diwali'];
+const SOURCES = ['sheet', 'sales', 'legacy', 'noor', 'ye', 'ny', 'bd', 'diwali'];
 export const BAR_SOURCES = {
   ov: ['sheet', 'sales', 'legacy'],
   sales: ['sales'],
-  mails: ['legacy', 'noor', 'ye'],
+  mails: ['legacy', 'noor', 'ye', 'ny'],
   ads: ['sheet'],
   inmails: ['sheet'],
   ccbd: ['legacy'],
@@ -110,6 +110,10 @@ export function useDashboardData() {
     getJson(YE_URL, signal, { timeout: 90000 })
       .then((raw) => { patch({ yeByDate: parseNoor(raw) }); settle('ye'); })
       .catch(onFail('ye', 'YE Database fetch failed'));
+
+    getJson(NY_URL, signal)
+      .then((raw) => { patch({ nyByDate: parseNoor(raw) }); settle('ny'); })
+      .catch(onFail('ny', 'New Year Database fetch failed'));
 
     getJson(BD_URL, signal)
       .then((raw) => {

@@ -191,7 +191,35 @@ export function parseNoor(raw) {
         if (date) mergeCols.push({ idx: i, date });
       }
     });
-    if (!mergeCols.length) return;
+    if (!mergeCols.length) {
+      // No finalized "Previous Merge - <date>" column yet, just a live
+      // "Merge status" — this is the in-flight/current send. Sources with a
+      // Master_Log (e.g. "ye") get this from there instead, with its own
+      // real per-row date; sources without one have no better date to use
+      // than today, since the header carries none until a later merge
+      // starts on this tab and stamps it.
+      if (raw.Master_Log) return;
+      const statusIdx = (values[0] || []).findIndex((label) => str(label).trim().toLowerCase() === 'merge status');
+      if (statusIdx === -1) return;
+      const today = ymd(new Date());
+      values.slice(1).forEach((row) => {
+        if (!row) return;
+        const company = row[3] != null ? String(row[3]).trim() : '';
+        const email = row[4] != null ? String(row[4]).trim() : '';
+        if (!company && !email) return;
+        const status = row[statusIdx] != null ? String(row[statusIdx]).trim().toUpperCase() : '';
+        if (!status) return;
+        const a = (agg[today] ||= emptyCounts({ date: today }));
+        if (status === 'BOUNCED') { a.bounce++; return; }
+        const lvl = STATUS_LEVELS[status];
+        if (lvl === undefined) return;
+        a.del++;
+        if (lvl >= 1) a.open++;
+        if (lvl >= 2) a.click++;
+        if (lvl >= 3) a.resp++;
+      });
+      return;
+    }
     tabsWithMergeCol.add(tab);
     values.slice(1).forEach((row) => {
       if (!row) return;

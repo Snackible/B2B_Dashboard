@@ -84,6 +84,14 @@ const SOURCES = {
       'Follow-up on: Diwali july financial services- september',
     ],
   },
+  // "Database New Year" — a fresh mail-merge outreach database for the New
+  // Year campaign, just two tabs. No Master_Log here, so an in-flight tab
+  // (still under a plain "Merge status" header) is handled by parseNoor's
+  // own today-dated fallback instead of a separate audit log.
+  ny: {
+    id: '1aq4irAHHaoxncF6FIj4x2A6SAvWWsoz1ECgXzOU28kc',
+    tabs: { Sheet1: 'Sheet1', Sheet2: 'Sheet2' },
+  },
 };
 
 export default async function handler(req, res) {
