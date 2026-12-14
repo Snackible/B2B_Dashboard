@@ -1,5 +1,5 @@
 // Pure functions turning raw Apps Script tab dumps ([[cell, …], …]) into dashboard rows.
-import { istDate, ymd, pct } from './util';
+import { istDate, ymd, pct, normKey, canonicalize } from './util';
 
 const str = (v) => String(v || '').trim();
 const emptyCounts = (extra) => ({ del: 0, open: 0, click: 0, resp: 0, bounce: 0, ...extra });
@@ -32,26 +32,26 @@ export function parseSales(raw) {
     if (!date || isNaN(amt) || amt === 0) return null;
     return { ref: String(r[0] || '—'), date, client: str(r[5] || r[4] || '—'), poc: poc || '—', type: str(r[1] || 'Inst Order'), amt };
   }).filter(Boolean);
-  return rows.length ? rows : null;
+  return rows.length ? canonicalize(rows, ['poc', 'client']) : null;
 }
 
-const MAIL_EVENT = { 'Email Delivered': 'del', 'Email Opened': 'open', 'Email Clicked': 'click', RESPONDED: 'resp', BOUNCED: 'bounce' };
+const MAIL_EVENT = { emaildelivered: 'del', emailopened: 'open', emailclicked: 'click', responded: 'resp', bounced: 'bounce' };
 
 export function parseMasterLog(log) {
-  const byDate = {}, byInd = {}, primary = {}, followup = {}, byIndDate = {};
+  const byDate = {}, byInd = {}, primary = {}, followup = {}, byIndDate = {}, spellings = {};
   const firstHeader = {};
   log.forEach((r) => {
     if (!r || !r[0]) return;
     const ind = str(r[0]);
-    if (!firstHeader[ind]) firstHeader[ind] = str(r[2]);
+    if (!firstHeader[normKey(ind)]) firstHeader[normKey(ind)] = normKey(r[2]);
   });
 
   log.forEach((r) => {
     if (!r || !r[3]) return;
-    const key = MAIL_EVENT[str(r[3])];
+    const key = MAIL_EVENT[normKey(r[3])];
     if (!key) return;
     const ind = str(r[0]);
-    const isPrimary = str(r[2]) === firstHeader[ind];
+    const isPrimary = normKey(r[2]) === firstHeader[normKey(ind)];
 
     let date = '';
     if (r[4] && typeof r[4] === 'string' && r[4].length >= 8) date = istDate(r[4]);
@@ -65,17 +65,23 @@ export function parseMasterLog(log) {
       .replace(/^N\(\d+\)[-–]\s*/, '').replace(/^O\(\d+\)[-–]\s*/, '')
       .replace(/^[NO][-–]\s*/, '').replace(/^0[-–]\s*/, '')
       .replace(/[-–]\s*\d+\/\d+\/\d+\s*$/, '').trim();
-    if (!indClean) return;
-    (byInd[indClean] ||= emptyCounts({ ind: indClean }))[key]++;
-    (byIndDate[indClean + '|' + date] ||= emptyCounts({ ind: indClean, date }))[key]++;
+    const nk = normKey(indClean);
+    if (!nk) return;
+    const spell = (spellings[nk] ||= {});
+    spell[indClean] = (spell[indClean] || 0) + 1;
+    (byInd[nk] ||= emptyCounts({ ind: nk }))[key]++;
+    (byIndDate[nk + '|' + date] ||= emptyCounts({ ind: nk, date }))[key]++;
   });
+
+  // Industry names that differ only by case/spacing are one industry; show the most common spelling.
+  const pick = (nk) => Object.entries(spellings[nk]).sort((a, b) => b[1] - a[1])[0][0];
 
   return {
     byDate: Object.values(byDate).sort(byDateAsc),
-    byInd: Object.values(byInd).filter((i) => i.del > 0),
+    byInd: Object.values(byInd).filter((i) => i.del > 0).map((i) => ({ ...i, ind: pick(i.ind) })),
     primary: Object.values(primary).sort(byDateAsc),
     followup: Object.values(followup).sort(byDateAsc),
-    byIndDate: Object.values(byIndDate),
+    byIndDate: Object.values(byIndDate).map((i) => ({ ...i, ind: pick(i.ind) })),
   };
 }
 
@@ -110,7 +116,9 @@ export function parseAds(raw) {
       lead: str(r[13] || 'Cold'), conv: str(r[12] || '—'), val,
     };
   }).filter(Boolean);
-  return rows.length ? rows : null;
+  return rows.length ? canonicalize(rows, ['type', 'poc', 'lead', 'conv'], {
+    type: ['Inbound', 'CCBD'], conv: ['Yes', 'No'], lead: ['Cold', 'Warm', 'Hot'],
+  }) : null;
 }
 
 export function parseInmails(raw) {
@@ -121,33 +129,33 @@ export function parseInmails(raw) {
     if (!company) return null;
     return { n: i + 1, ind: str(r[1] || '—'), company, role: str(r[3] || '—'), poc: str(r[4] || '—') };
   }).filter(Boolean);
-  return rows.length ? rows : null;
+  return rows.length ? canonicalize(rows, ['ind', 'poc'], { ind: ['FM', 'IT'] }) : null;
 }
 
 export function parsePendingSales(rows) {
-  return rows.filter((r) => r[0]).map((r) => ({
+  return canonicalize(rows.filter((r) => r[0]).map((r) => ({
     ref: str(r[0]), poDate: r[1] ? istDate(String(r[1])) : '', orderDate: r[2] ? istDate(String(r[2])) : '',
     poc: str(r[3]), client: str(r[4]), gross: parseFloat(r[5]) || 0, pocName: str(r[6]), contact: str(r[7]),
-  }));
+  })), ['poc', 'client']);
 }
 
 export function parseCcbd(rows) {
-  return rows.filter((r) => r[2] || r[1]).map((r) => ({
+  return canonicalize(rows.filter((r) => r[2] || r[1]).map((r) => ({
     sr: str(r[0]), date: r[1] ? istDate(String(r[1])) : '', name: str(r[2]),
     phone: str(r[3]).replace(/\.0$/, ''), city: str(r[4]), remarks: str(r[5]),
     urgency: str(r[6]), conversion: str(r[11]), poc: str(r[9]),
-  }));
+  })), ['city', 'urgency', 'conversion', 'poc']);
 }
 
 export function parseCcbdFestive(rows) {
-  return rows.slice(1).filter((r) => r[0] || r[2]).map((r) => ({
+  return canonicalize(rows.slice(1).filter((r) => r[0] || r[2]).map((r) => ({
     sr: str(r[0]), date: r[1] ? istDate(String(r[1])) : '', name: str(r[2]),
     phone: str(r[3]).replace(/\.0$/, ''), platform: str(r[4]), quality: str(r[5]), remark: str(r[6]), poc: str(r[7]),
-  }));
+  })), ['platform', 'quality', 'poc']);
 }
 
 export function parsePendingSamples(rows) {
-  return rows.filter((r) => r[0] || r[6]).map((r) => {
+  return canonicalize(rows.filter((r) => r[0] || r[6]).map((r) => {
     let date = '';
     if (r[2]) {
       date = istDate(r[2]);
@@ -157,7 +165,7 @@ export function parsePendingSamples(rows) {
       ref: str(r[0]), poc: str(r[1]), date, product: str(r[3]), grammage: str(r[4]), qty: parseFloat(r[5]) || 1,
       client: str(r[6]), contact: str(r[7]), location: str(r[8]), company: str(r[9]), dispatch: str(r[10]),
     };
-  });
+  }), ['poc', 'product', 'client', 'company']);
 }
 
 // ── Noor Database (mail-merge tracker) ────────────────────────────────────
@@ -177,6 +185,9 @@ function parseMergeHeaderDate(label) {
 // BOUNCED means the send failed, so it's counted separately and not as a delivery.
 const STATUS_LEVELS = { EMAIL_SENT: 0, EMAIL_OPENED: 1, EMAIL_CLICKED: 2, RESPONDED: 3, EMAIL_RESPONDED: 3 };
 
+// "Email Sent", "email_sent" and "EMAIL-SENT" are all the same status.
+const mergeStatus = (v) => String(v).trim().toUpperCase().replace(/[\s-]+/g, '_');
+
 export function parseNoor(raw) {
   const agg = {};
   const tabsWithMergeCol = new Set();
@@ -186,7 +197,7 @@ export function parseNoor(raw) {
     if (!values.length) return;
     const mergeCols = [];
     (values[0] || []).forEach((label, i) => {
-      if (/previous merge/i.test(str(label))) {
+      if (/previous\s*merge/i.test(str(label))) {
         const date = parseMergeHeaderDate(str(label));
         if (date) mergeCols.push({ idx: i, date });
       }
@@ -199,7 +210,7 @@ export function parseNoor(raw) {
       // than today, since the header carries none until a later merge
       // starts on this tab and stamps it.
       if (raw.Master_Log) return;
-      const statusIdx = (values[0] || []).findIndex((label) => str(label).trim().toLowerCase() === 'merge status');
+      const statusIdx = (values[0] || []).findIndex((label) => normKey(label) === 'mergestatus');
       if (statusIdx === -1) return;
       const today = ymd(new Date());
       values.slice(1).forEach((row) => {
@@ -207,7 +218,7 @@ export function parseNoor(raw) {
         const company = row[3] != null ? String(row[3]).trim() : '';
         const email = row[4] != null ? String(row[4]).trim() : '';
         if (!company && !email) return;
-        const status = row[statusIdx] != null ? String(row[statusIdx]).trim().toUpperCase() : '';
+        const status = row[statusIdx] != null ? mergeStatus(row[statusIdx]) : '';
         if (!status) return;
         const a = (agg[today] ||= emptyCounts({ date: today }));
         if (status === 'BOUNCED') { a.bounce++; return; }
@@ -220,14 +231,14 @@ export function parseNoor(raw) {
       });
       return;
     }
-    tabsWithMergeCol.add(tab);
+    tabsWithMergeCol.add(normKey(tab));
     values.slice(1).forEach((row) => {
       if (!row) return;
       const company = row[3] != null ? String(row[3]).trim() : '';
       const email = row[4] != null ? String(row[4]).trim() : '';
       if (!company && !email) return; // blank spacer row
       mergeCols.forEach((mc) => {
-        const status = row[mc.idx] != null ? String(row[mc.idx]).trim().toUpperCase() : '';
+        const status = row[mc.idx] != null ? mergeStatus(row[mc.idx]) : '';
         if (!status) return;
         const a = (agg[mc.date] ||= emptyCounts({ date: mc.date }));
         if (status === 'BOUNCED') { a.bounce++; return; }
@@ -255,8 +266,8 @@ export function parseNoor(raw) {
   (raw.Master_Log || []).slice(1).forEach((row) => {
     if (!row || !row[1]) return;
     const tab = str(row[1]);
-    if (tabsWithMergeCol.has(tab)) return;
-    const status = row[5] != null ? String(row[5]).trim().toUpperCase() : '';
+    if (tabsWithMergeCol.has(normKey(tab))) return;
+    const status = row[5] != null ? mergeStatus(row[5]) : '';
     if (!status) return;
     const date = parseDmyOrDate(row[8]);
     if (!date) return;
@@ -275,7 +286,7 @@ export function parseNoor(raw) {
 
 // ── BD sheet ──────────────────────────────────────────────────────────────
 export function parseBd(rows) {
-  return rows.slice(1).filter((r) => r[0] || r[1]).map((r) => {
+  return canonicalize(rows.slice(1).filter((r) => r[0] || r[1]).map((r) => {
     let date = '';
     if (r[0]) {
       date = istDate(r[0]);
@@ -287,14 +298,14 @@ export function parseBd(rows) {
       date, company: str(r[1]), name: str(r[2]), contact: str(r[3]), location: str(r[4]), poc: str(r[5]),
       remarks: str(r[6]), source: str(r[7]), phase: str(r[10]) || 'Unknown', followup: str(r[12]),
     };
-  });
+  }), ['poc', 'source', 'phase'], { phase: ['Cold', 'Hot', 'Converted', 'Unknown'] });
 }
 
 export function parseRecurring(rows) {
-  return rows.slice(1).filter((r) => r[0] || r[1]).map((r) => ({
+  return canonicalize(rows.slice(1).filter((r) => r[0] || r[1]).map((r) => ({
     client: str(r[0]), poc: str(r[1]), phone: str(r[2]), location: str(r[3]),
     revenue: str(r[4]), orders: str(r[5]), dates: str(r[6]),
-  }));
+  })), ['client', 'poc']);
 }
 
 // ── Diwali sheet ──────────────────────────────────────────────────────────
@@ -318,10 +329,10 @@ export function parseDiwali(dw) {
     const c0 = str(ccRaw[i][0]).toLowerCase(), c1 = str(ccRaw[i][1]).toLowerCase();
     if (c0 === 'company' || c0 === 's.no' || c0 === 's no' || c1 === 'company') { ccStart = i + 1; break; }
   }
-  const coldCalls = ccRaw.slice(ccStart || 4).filter((r) => r[0] || r[2]).map((r) => ({
+  const coldCalls = canonicalize(ccRaw.slice(ccStart || 4).filter((r) => r[0] || r[2]).map((r) => ({
     company: String(r[2] || '—'), calledBy: String(r[10] || r[6] || '—'),
     followUp: String(r[6] || '—'), status: String(r[11] || '—'),
-  }));
+  })), ['calledBy']);
 
   const tgtRaw = dw['Sample Box'] || [];
   let targets = null; // null = tab empty / missing
@@ -331,7 +342,7 @@ export function parseDiwali(dw) {
       const rowStr = String(tgtRaw[i].join('')).toLowerCase();
       if (rowStr.includes('company') || rowStr.includes('industry')) { tgtStart = i + 1; break; }
     }
-    targets = tgtRaw.slice(tgtStart).filter((r) => r.join('').trim() !== '').map((r) => {
+    targets = canonicalize(tgtRaw.slice(tgtStart).filter((r) => r.join('').trim() !== '').map((r) => {
       const poc = str(r[6] || r[7] || '—'), contact = str(r[8] || r[9] || '—');
       const chartInd = str(r[1] || r[0]);
       return {
@@ -340,7 +351,7 @@ export function parseDiwali(dw) {
         trigger: str(r[4] || r[5] || '—'), poc, contact,
         hasPoc: !!poc && poc !== '—', hasContact: !!contact && contact !== '—',
       };
-    });
+    }), ['industry', 'chartIndustry', 'poc']);
   }
 
   const emailMap = {};
@@ -349,7 +360,7 @@ export function parseDiwali(dw) {
     const indRaw = str(r[1]);
     if (indRaw) curInd = indRaw;
     if (!curInd) return;
-    const m = (emailMap[curInd] ||= { industry: curInd, totalSent: 0, responses: 0 });
+    const m = (emailMap[normKey(curInd)] ||= { industry: curInd, totalSent: 0, responses: 0 });
     m.totalSent += parseFloat(r[9]) || 0;
     m.responses += parseFloat(r[10]) || 0;
   });
@@ -382,7 +393,7 @@ export function parseSamples(raw) {
   const sheetName = keys.find((k) => k.toLowerCase().includes('recent'))
     || keys.slice().reverse().find((k) => k.toLowerCase().includes('sample')) || keys[0];
   let poc = '', date = '', client = '—';
-  return (raw[sheetName] || []).slice(1).map((r) => {
+  return canonicalize((raw[sheetName] || []).slice(1).map((r) => {
     const reqBy = str(r[2]);
     if (reqBy) {
       client = '—';
@@ -400,5 +411,5 @@ export function parseSamples(raw) {
     const qty = parseInt(r[10] || r[5]) || 1;
     if (!product || product.toLowerCase() === 'q' || product.toLowerCase() === 'dipsters list') return null;
     return { date, product, client, qty, req_by: poc, dispatch: '' };
-  }).filter(Boolean);
+  }).filter(Boolean), ['product', 'client', 'req_by']);
 }

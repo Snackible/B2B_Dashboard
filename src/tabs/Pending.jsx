@@ -35,7 +35,7 @@ export function PendingSamples({ data, filters, loading }) {
 
   const sm = src.filter((s) => {
     if (!inRange(s.date, from, to)) return false;
-    if (pocFilter !== 'all' && s.poc !== pocFilter) return false;
+    if (pocFilter !== 'all' && s.poc.toLowerCase() !== pocFilter.toLowerCase()) return false;
     if (typeFilter === 'bau') return isBau(s);
     if (typeFilter === 'unique') return !isBau(s);
     return true;

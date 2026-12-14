@@ -45,6 +45,39 @@ export function weekLabel(monday, sep = ' - ') {
 
 export const sumBy = (rows, key) => rows.reduce((a, r) => a + (r[key] || 0), 0);
 
+/** Comparison key that ignores case, spacing and punctuation: "Mahi ", "mahi" and "M.ahi" all match. */
+export const normKey = (v) => String(v ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Make text fields typo-proof for grouping. Values that differ only by case, spacing or
+ * punctuation are rewritten to one spelling: a `vocab` entry if it matches, else the most
+ * common spelling (ties prefer mixed case). Mutates and returns `rows`.
+ */
+export function canonicalize(rows, fields, vocab = {}) {
+  fields.forEach((f) => {
+    const fixed = Object.fromEntries((vocab[f] || []).map((v) => [normKey(v), v]));
+    const seen = {};
+    rows.forEach((r) => {
+      const v = String(r[f] ?? '').replace(/\s+/g, ' ').trim();
+      const k = normKey(v);
+      if (!k) return;
+      r[f] = v;
+      const e = (seen[k] ||= {});
+      e[v] = (e[v] || 0) + 1;
+    });
+    const best = {};
+    Object.entries(seen).forEach(([k, counts]) => {
+      const mixed = (s) => s !== s.toLowerCase() && s !== s.toUpperCase();
+      best[k] = fixed[k] || Object.entries(counts).sort((a, b) => b[1] - a[1] || mixed(b[0]) - mixed(a[0]))[0][0];
+    });
+    rows.forEach((r) => {
+      const k = normKey(r[f]);
+      if (k) r[f] = best[k];
+    });
+  });
+  return rows;
+}
+
 /** Count occurrences keyed by fn(row); returns [key, count] sorted desc. */
 export function countBy(rows, fn) {
   const m = {};
